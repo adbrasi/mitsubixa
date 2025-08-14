@@ -1,0 +1,250 @@
+# Enhanced WAN Config with Custom Args Support
+# Now supports custom arguments for different phases: args, train_args, cache_latents_args, cache_text_args
+
+# =============================================================================
+# WAN 2.2 - SINGLE MODEL WITH CUSTOM ARGS EXAMPLE
+# =============================================================================
+
+[wan22_single_custom]
+# Example preset showing all custom args features
+task = "i2v-A14B"
+wan_version = "2.2"
+mode = "i2v"
+dual_dit = false
+
+# Models
+vae = "wan_vae"
+t5 = "t5_umt5-xxl"
+dit = "wan2.2_i2v_low_noise_14B_fp16"
+
+# Cache settings
+cache_latents = true
+cache_text = true
+text_batch_size = 16
+
+# Training parameters
+lora_dim = 32
+lr = "2e-4"
+epochs = 16
+save_every = 1
+flow_shift = 5.0
+precision = "bf16"
+optimizer = "adamw8bit"
+
+# Custom args examples
+args = "--xformers --enable_bucket --bucket_no_upscale"
+train_args = "--noise_offset 0.1 --adaptive_noise_scale 0.00357 --multires_noise_iterations 10"
+cache_latents_args = "--flip_aug --color_aug"
+cache_text_args = "--max_token_length 225"
+
+# =============================================================================
+# WAN 2.2 - DUAL MODEL SETUP
+# =============================================================================
+
+[wan22_dual]
+# Standard dual model setup
+task = "i2v-A14B"
+wan_version = "2.2"
+mode = "i2v"
+dual_dit = true
+
+# Models
+vae = "wan_vae"
+t5 = "t5_umt5-xxl"
+dit_low = "wan2.2_i2v_low_noise_14B_fp16"
+dit_high = "wan2.2_i2v_high_noise_14B_fp16"
+
+# Cache
+cache_latents = true
+cache_text = true
+text_batch_size = 16
+
+# Training
+lora_dim = 32
+lr = "2e-4"
+epochs = 16
+save_every = 1
+flow_shift = 5.0
+precision = "bf16"
+optimizer = "adamw8bit"
+
+# =============================================================================
+# WAN 2.1 - T2V WITH EXPERIMENTAL ARGS
+# =============================================================================
+
+[wan21_1b]
+# WAN 2.1 small T2V model with experimental settings
+task = "t2v-1.3B"
+wan_version = "2.1"
+mode = "t2v"
+dual_dit = false
+
+# Models
+vae = "vae"
+t5 = "t5_umt5-xxl"
+dit = "wan2.1_t2v_1.3B"
+
+# Cache
+cache_latents = true
+cache_text = true
+text_batch_size = 16
+
+# Training
+lora_dim = 32
+lr = "2e-4"
+epochs = 16
+save_every = 1
+flow_shift = 3.0
+precision = "bf16"
+optimizer = "adamw8bit"
+
+# Experimental args for better quality
+args = "--prior_loss_weight 1.0 --v_parameterization"
+train_args = "--scale_v_pred_loss_like_noise_pred --debiased_estimation_loss"
+
+# =============================================================================
+# LOW VRAM OPTIMIZED PRESET
+# =============================================================================
+
+[lowvram]
+# Optimized for low VRAM GPUs
+task = "i2v-A14B"
+wan_version = "2.2"
+mode = "i2v"
+dual_dit = false
+
+# Models
+vae = "wan_vae"
+t5 = "t5_umt5-xxl"
+dit = "wan2.2_i2v_low_noise_14B_fp16"
+
+# Cache optimized for low VRAM
+cache_latents = true
+cache_text = true
+text_batch_size = 8
+vae_cache_cpu = true
+fp8_t5 = true
+
+# Training settings for low VRAM
+lora_dim = 16
+lr = "1e-4"
+epochs = 16
+save_every = 2
+fp8 = true
+grad_checkpoint = true
+precision = "fp16"
+optimizer = "adamw8bit"
+
+# Custom args for memory optimization
+args = "--lowvram --medvram_sdxl"
+train_args = "--gradient_accumulation_steps 2 --train_batch_size 1"
+cache_latents_args = "--skip_existing"
+cache_text_args = "--batch_size 4"
+
+# =============================================================================
+# HIGH QUALITY TRAINING PRESET
+# =============================================================================
+
+[highquality]
+# High quality training with advanced techniques
+task = "i2v-A14B"
+wan_version = "2.2"
+mode = "i2v"
+dual_dit = false
+
+# Models
+vae = "wan_vae"
+t5 = "t5_umt5-xxl"
+dit = "wan2.2_i2v_low_noise_14B_fp16"
+
+# Cache
+cache_latents = true
+cache_text = true
+text_batch_size = 32
+
+# Training for high quality
+lora_dim = 64
+lr = "1e-4"
+epochs = 32
+save_every = 2
+flow_shift = 5.0
+precision = "bf16"
+optimizer = "lion"
+
+# Advanced training args
+args = "--xformers --use_8bit_adam"
+train_args = "--noise_offset 0.1 --adaptive_noise_scale 0.00357 --multires_noise_iterations 10 --multires_noise_discount 0.1"
+cache_latents_args = "--flip_aug --color_aug --random_crop"
+
+# =============================================================================
+# QUICK TEST PRESET
+# =============================================================================
+
+[test]
+# Fast test configuration
+task = "i2v-A14B"
+wan_version = "2.2"
+mode = "i2v"
+dual_dit = false
+
+# Models
+vae = "wan_vae"
+t5 = "t5_umt5-xxl"
+dit = "wan2.2_i2v_low_noise_14B_fp16"
+
+# Cache
+cache_latents = true
+cache_text = true
+text_batch_size = 32
+
+# Quick training
+lora_dim = 16
+lr = "5e-4"
+epochs = 2
+save_every = 1
+flow_shift = 3.0
+precision = "bf16"
+optimizer = "adamw8bit"
+
+# Test args for debugging
+args = "--debug --log_with tensorboard"
+train_args = "--sample_every_n_epochs 1 --sample_prompts sample_prompts.txt"
+
+# =============================================================================
+# CUSTOM ARGS DOCUMENTATION
+# =============================================================================
+# 
+# The following custom arg fields are supported:
+#
+# args = "general arguments applied to training phase"
+#   - These are added to the training command
+#   - Can be overridden by train_args if both are present
+#
+# train_args = "specific arguments for training phase only"
+#   - Takes precedence over general 'args' field
+#   - Only applied during the training phase
+#
+# cache_latents_args = "arguments for cache latents phase"
+#   - Applied only during latent caching
+#   - Example: "--flip_aug --color_aug --random_crop"
+#
+# cache_text_args = "arguments for cache text encoder phase"
+#   - Applied only during text encoder caching
+#   - Example: "--max_token_length 225 --batch_size 8"
+#
+# PRECEDENCE RULES:
+# 1. Preset values (from TOML fields) take precedence over custom args by default
+# 2. If custom args conflict with preset values, warnings are shown
+# 3. Custom args can override preset values by using precedence="custom"
+#
+# ARGUMENT PARSING:
+# - Supports quoted strings: --param "value with spaces"
+# - Supports flags: --enable_feature
+# - Supports key-value pairs: --learning_rate 1e-4
+# - Uses shell-like parsing (shlex) for proper handling
+#
+# EXAMPLES:
+# args = "--xformers --noise_offset 0.1"
+# train_args = "--sample_every_n_epochs 2 --log_with 'wandb'"  
+# cache_latents_args = "--flip_aug --color_aug"
+# cache_text_args = '--max_token_length 225 --batch_size 4'

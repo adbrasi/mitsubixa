@@ -1,0 +1,163 @@
+# Wan Config Simples
+# Apenas as configurações essenciais
+
+# =============================================================================
+# WAN 2.2 - UM MODELO (SIMPLES)
+# =============================================================================
+
+[wan22_single]
+# Para treinar com apenas um modelo DiT
+task = "i2v-A14B"
+wan_version = "2.2"
+mode = "i2v"
+dual_dit = false
+
+# Modelos
+vae = "wan_vae"
+t5 = "t5_umt5-xxl"
+dit = "wan2.2_i2v_low_noise_14B_fp16"  # ou qualquer modelo único
+
+# Cache
+cache_latents = true
+cache_text = true
+text_batch_size = 16
+
+# Treinamento básico
+lora_dim = 32
+lr = "2e-4"
+epochs = 16
+save_every = 1
+flow_shift = 5.0
+precision = "bf16"
+optimizer = "adamw8bit"
+
+# =============================================================================
+# WAN 2.2 - DOIS MODELOS (COMPLETO)
+# =============================================================================
+
+[wan22_dual]
+# Para treinar com os dois modelos DiT do Wan 2.2
+task = "i2v-A14B"
+wan_version = "2.2"
+mode = "i2v"
+dual_dit = true
+
+# Modelos
+vae = "wan_vae"
+t5 = "t5_umt5-xxl"
+dit_low = "wan2.2_i2v_low_noise_14B_fp16"
+dit_high = "wan2.2_i2v_high_noise_14B_fp16"
+
+# Cache
+cache_latents = true
+cache_text = true
+text_batch_size = 16
+
+# Treinamento
+lora_dim = 32
+lr = "2e-4"
+epochs = 16
+save_every = 1
+flow_shift = 5.0
+precision = "bf16"
+optimizer = "adamw8bit"
+
+# =============================================================================
+# WAN 2.1 - 1.3B T2V
+# =============================================================================
+
+[wan21_1b]
+# Para Wan 2.1 modelo pequeno T2V
+task = "t2v-1.3B"
+wan_version = "2.1"
+mode = "t2v"
+dual_dit = false
+
+# Modelos
+vae = "vae"
+t5 = "t5_umt5-xxl"
+# clip = ""  # Deixe vazio ou remova se não quiser CLIP
+dit = "wan2.1_t2v_1.3B"
+
+# Enhanced args support examples (remove # to enable):
+# args = "--xformers --enable_bucket"
+# train_args = "--noise_offset 0.1 --adaptive_noise_scale 0.00357"
+# cache_latents_args = "--flip_aug --color_aug"
+# cache_text_args = "--max_token_length 225"
+
+# Cache
+cache_latents = true
+cache_text = true
+text_batch_size = 16
+
+# Treinamento
+lora_dim = 32
+lr = "2e-4"
+epochs = 16
+save_every = 1
+flow_shift = 3.0
+precision = "bf16"
+optimizer = "adamw8bit"
+
+# =============================================================================
+# PRESETS PARA VRAM BAIXA
+# =============================================================================
+
+[lowvram]
+# Para GPUs com pouca VRAM
+task = "i2v-A14B"
+wan_version = "2.2"
+mode = "i2v"
+dual_dit = false
+
+# Modelos
+vae = "wan_vae"
+t5 = "t5_umt5-xxl"
+dit = "wan2.2_i2v_low_noise_14B_fp16"
+
+# Cache otimizado
+cache_latents = true
+cache_text = true
+text_batch_size = 8
+vae_cache_cpu = true
+fp8_t5 = true
+
+# Treinamento economico
+lora_dim = 16
+lr = "1e-4"
+epochs = 16
+save_every = 2
+fp8 = true
+grad_checkpoint = true
+precision = "fp16"
+optimizer = "adamw8bit"
+
+# =============================================================================
+# TESTE RÁPIDO
+# =============================================================================
+
+[test]
+# Para testes rápidos
+task = "i2v-A14B"
+wan_version = "2.2"
+mode = "i2v" 
+dual_dit = false
+
+# Modelos
+vae = "wan_vae"
+t5 = "t5_umt5-xxl"
+dit = "wan2.2_i2v_low_noise_14B_fp16"
+
+# Cache
+cache_latents = true
+cache_text = true
+text_batch_size = 32
+
+# Treinamento rápido
+lora_dim = 16
+lr = "5e-4"
+epochs = 2
+save_every = 1
+flow_shift = 3.0
+precision = "bf16"
+optimizer = "adamw8bit"

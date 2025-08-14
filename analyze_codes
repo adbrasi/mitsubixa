@@ -1,0 +1,171 @@
+**Purpose**
+- Provide a concise, engineer‑ready report of how each script works, its inputs/outputs, where it runs in the pipeline, how scripts relate to one another, and whether they are safe to re‑run. Intended as a basis for a master orchestration script.
+
+**Pipeline Order**
+- 1: models_download.py
+- 2: project.py
+- 3: downloader.py
+- 4: process_videos.py
+- 5: create_dataset_toml.py
+- 6: musubi_install.py
+- 7: wan_trainer.py
+- 8: hf_uploader.py
+
+**Environment Assumptions**
+- Base paths: several scripts assume `/workspace` and `/workspace/projects/<name>`.
+- Tools: `python3`, `ffmpeg`/`ffprobe` (or OpenCV fallback), `git`, network, and Python deps (`huggingface_hub`, `accelerate`, `toml`, `tqdm`, `requests`).
+- External repo: `musubi-tuner` is installed editable and used by training.
+
+**1) models_download.py**
+- Role: Step 1. Batch‑download core model files to `/workspace/models` using `downloader.py` with progressive fallbacks (HF Hub → HF Hub + hf_transfer → direct HTTP).
+- How it works: Builds a temp batch file with lines `URL - /workspace/models`, then runs `downloader.py` three ways until success. Cleans temp file at the end.
+- Inputs: Hardcoded `URLS` list; requires `downloader.py` present; optional HF token via `downloader.py` mechanisms.
+- CLI flags: none; invoked directly.
+- Outputs: Model files under `/workspace/models`.
+- Re‑run safety: Safe. Downloads support resume, and existing targets are overwritten or left in place as appropriate by `downloader.py`. Idempotent aside from re‑downloading.
+- Relations: Directly calls `downloader.py` (Step 3). Produces models later consumed by `wan_trainer.py` (Step 7).
+- Typical usage (from how.md): `python models_download.py` (no flags).
+
+**2) project.py**
+- Role: Step 2. Initialize a project directory under `/workspace/projects/<project>` and create a dataset TOML tailored to that project structure.
+- How it works: Validates project name, creates directories: `videos/`, `cache/`, `output/`, `files/`, and global `/workspace/models`. Writes `dataset.toml` using an in‑file template that points to `videos`/`cache` inside the project. Prints the absolute path to the `videos` folder to stdout.
+- Inputs: CLI `project_name`.
+- CLI flags: positional `project_name`.
+- Outputs: Folders created; `/workspace/projects/<project>/dataset.toml`; stdout prints the videos folder path.
+- Re‑run safety: Safe. Re‑creates any missing folders and overwrites `dataset.toml` deterministically.
+- Relations: The printed videos path is the natural input to `process_videos.py` (Step 4). The produced `dataset.toml` is a candidate input for `wan_trainer.py` (Step 7).
+
+Note: The dataset TOML written here uses different paths than `create_dataset_toml.py` (see section 5). Prefer one approach for consistency.
+ - Typical usage (from how.md): `python project.py <project>` (prints `/workspace/projects/<project>/videos`).
+
+**3) downloader.py**
+- Role: Step 3 (standalone or library). Robust downloader used both by `models_download.py` and directly for datasets or other assets.
+- How it works: Supports HF Hub, optional `hf_transfer`, `aria2c`, or plain HTTP with retries, resume, and safe ZIP extraction. Batch mode reads lines as `URL - /output/dir`. Single mode requires `zip_url` and `--ox /out/dir`. Non‑ZIP files are moved into output dir; ZIPs are optionally extracted.
+- Inputs: CLI args. Token precedence: `--hf-token` > hardcoded `HF_TOKEN_HARDCODED` > env (`HF_TOKEN`, `HUGGINGFACEHUB_API_TOKEN`, `HUGGING_FACE_HUB_TOKEN`). Batch via `--batch-file` with `--batch-sep`.
+- CLI flags: positional `zip_url` (optional in batch mode); `--ox/--output-extract PATH`; `--download-dir PATH`; `--filename NAME`; `--keep-zip`; `--extract`; `--hf-token TOKEN`; `--timeout SEC`; `--retries N`; `--backoff SEC`; `--chunk-size BYTES`; `--no-verify-ssl`; `--use-aria2`; `--use-hf-hub`; `--hf-transfer`; `--no-progress`; `--batch-file FILE`; `--batch-sep SEP`; `--batch-skip-errors`; `-v/--verbose`.
+- Outputs: Downloaded file in `--download-dir`; final file or extracted tree in `--ox`/output dir. Emits progress logs.
+- Re‑run safety: Generally safe. Resumes partial downloads; will overwrite existing targets when moving/extracting. ZIP extraction is safe (path traversal guarded). Batch mode can continue on errors with `--batch-skip-errors`.
+- Relations: Called by `models_download.py`. Can be used to fetch project‑specific datasets into `/workspace/projects/<project>/videos` prior to processing.
+- Caution: Contains a hardcoded HF token constant; recommend removing or leaving blank and relying on CLI/env.
+ - Typical usage (from how.md):
+   - Datasets: `python downloader.py <hf_zip_url> --ox /workspace/projects/<project>/videos --extract`
+   - Models (indirect): invoked by `models_download.py` in batch mode with `--use-hf-hub`.
+
+**4) process_videos.py**
+- Role: Step 4. Prepare dataset videos: rename files to random lowercase alphanumeric names, extract first frames as images, run a captioning script, then clean temporary artifacts. Also creates a `prompt.txt` and sample frame up one directory for quick sampling.
+- How it works: Non‑recursive by default. Finds videos, renames them to unique random names preserving extensions, extracts first frames via `ffmpeg` (or OpenCV fallback), runs the captioning script (default `./run_captioning_global.sh <images_dir>`), then deletes the created images and any `.wdcaption` files. Finally, picks a random `.txt` caption in the folder, finds a matching video, extracts a random frame to parent dir, and writes `prompt.txt` referencing that image.
+- Inputs: CLI `folder` (expected `/workspace/projects/<project>/videos`); `--image-format` jpeg|png; `--script` path to captioning runner.
+- CLI flags: positional `folder`; `--image-format {jpeg|png}` (default `jpeg`); `--script PATH` (default `./run_captioning_global.sh`); `--recursive`.
+- Outputs: Updated video filenames; per‑video caption `.txt` files generated by the external script; cleanup of images and `.wdcaption`; a `prompt.txt` and `sample_frame_XXXX.jpg` in the parent directory.
+- Re‑run safety: Partially safe but non‑idempotent naming. Each run re‑renames videos to new random names, which can break external references and create churn. Captions are regenerated by the external script after rename; `prompt.txt` is overwritten; new sample images accumulate. Consider a flag to skip renaming if already randomized, or make renaming deterministic.
+- Relations: Consumes the videos path from `project.py`. Produces captions used by training data. Requires `ffmpeg` or OpenCV and a working captioning script.
+ - Note: The `--recursive` flag is parsed but not applied anywhere; processing is for the given folder only.
+ - Typical usage (from how.md): `python process_videos.py /workspace/projects/<project>/videos` (no flags; ensure `ffmpeg` installed).
+
+**5) create_dataset_toml.py**
+- Role: Step 5. Alternative way to synthesize a `dataset.toml` with CLI‑defined parameters at any location.
+- How it works: Builds a TOML with general settings and a single `[[datasets]]` item referencing `/workspace/<project>/dataset/videos` and `/workspace/<project>/dataset/cache`. Writes to `--save-dir/--filename`.
+- Inputs: CLI flags for project name, resolution, batching, bucket settings, target_frames, frame_extraction, source_fps, and save location.
+- CLI flags: `--save-dir PATH` (required); `--project NAME` (required); `--resolution-w INT` (default 1024); `--resolution-h INT` (default 1024); `--caption-extension STR` (default `.txt`); `--batch-size INT` (default 1); `--enable-bucket BOOL` (default true); `--bucket-no-upscale BOOL` (default false); `--target-frames LIST` (e.g., "1 25 45"); `--frame-extraction {head|uniform|tail|random}` (default `head`); `--source-fps FLOAT` (default 30.0); `--filename NAME` (default `dataset.toml`).
+- Outputs: A `dataset.toml` at the provided path.
+- Re‑run safety: Safe; overwrites the file deterministically.
+- Relations: Overlaps with `project.py`’s TOML creation but uses a different directory layout. Choose one convention to avoid confusion. If `project.py` is the source of truth, this script should match its paths or be omitted from the master flow.
+ - Note: It does not create dataset/cache/videos folders; it only writes the TOML file.
+ - Typical usage (from how.md): not explicitly used in the session; when used, minimally `--save-dir /workspace/projects/<project> --project <project>` with other defaults.
+
+Mismatch: `project.py` TOML uses `/workspace/projects/<project>/{videos,cache}`, while this script uses `/workspace/<project>/dataset/{videos,cache}`.
+
+**6) musubi_install.py**
+- Role: Step 6. Install `musubi-tuner` from GitHub in editable mode and ensure it is importable, with a `.pth` fallback.
+- How it works: Clones (or fetch/pull) into `/workspace/musubi-tuner`, runs `pip install -e .`, verifies import in a fresh Python process, and if it fails, writes a `.pth` file pointing to `src/` in site‑packages.
+- Inputs: Network access, `git`, `pip`; optional `MUSUBI_DIR` env var to change install path.
+- CLI flags: none.
+- Outputs: A checked‑out repo at `/workspace/musubi-tuner`; installed package; optional `.pth` file.
+- Re‑run safety: Safe. Handles existing repo by updating; re‑running `pip install -e .` is idempotent. Requires internet.
+- Relations: Required by `wan_trainer.py` to run cache and training scripts (`wan_cache_latents.py`, `wan_cache_text_encoder_outputs.py`, `wan_train_network.py`).
+ - Typical usage (from how.md): `python musubi_install.py` (no flags), after captioning is done.
+
+**7) wan_trainer.py**
+- Role: Step 7. Orchestrate caching of latents and text encoder outputs, then launch LoRA training via Accelerate, using presets from `wan_config.toml`.
+- How it works: Loads `wan_config.toml`, resolves model file paths in a local `models/` directory, constructs and runs three commands: cache latents (requires VAE; i2v and clip handled), cache text encoder (requires T5; optional FP8), and training (handles single or dual DiT, plus many flags such as precision, optimizer, epochs). Supports running only parts via `--only-*` flags.
+- Inputs: CLI: `preset`, `dataset` (path to dataset.toml), `--output-dir`, `--output-name`, `--config`. Files: `wan_config.toml`, model files in `models/`, musubi scripts in `musubi-tuner/`.
+- CLI flags: positional `preset`; positional `dataset`; `--output-dir PATH` (default `output`); `--output-name NAME` (default `lora`); `--config PATH` (default `wan_config.toml`); mutually exclusive: `--only-cache-latents` | `--only-cache-text` | `--only-train`. Extra unknown args are forwarded to the training command.
+- Outputs: Caching artifacts (by musubi scripts) and training checkpoints/LoRA files under the output dir.
+- Re‑run safety: Generally safe. Multiple runs append new checkpoints to `--output-dir`; cache behavior is handled by musubi scripts (this script does not manage cache reuse). Use unique `--output-name` or separate output dirs per run to avoid confusion.
+- Relations: Consumes models from Step 1 and dataset.toml from Step 2/5. Requires musubi installation from Step 6.
+- Path caution: This script expects `models/` and `musubi-tuner/` relative to the current working directory, whereas earlier steps used `/workspace/...`. Ensure you run from a directory where `./models` and `./musubi-tuner` exist or adjust paths for consistency.
+ - Typical usage (from how.md): `python wan_trainer.py wan21_1b /workspace/projects/<project>/dataset.toml --only-train --output-dir /workspace/projects/<project>/output` (uses default `--output-name lora`).
+
+**8) hf_uploader.py**
+- Role: Step 8. Upload a finished project (only relevant artifacts) to the Hugging Face Hub, creating/using a user repo.
+- How it works: Validates token, checks `output/` contains `.safetensors`, builds a README, uploads the project folder with `allow_patterns` and `delete_patterns` (to keep the repo clean), and writes/uploads `upload_info.json`.
+- Inputs: CLI: `project_name`, optional `--repo-name`, `--projects-root` (default `/workspace/projects`), `--public`, `-v`. HF token constant in file.
+- CLI flags: positional `project_name`; `--projects-root PATH` (default `/workspace/projects`); `--repo-name NAME`; `--public` (makes repo public); `-v/--verbose`.
+- Outputs: Remote HF model repo containing README, output artifacts, metadata; local `upload_info.json`.
+- Re‑run safety: Safe. Repeated uploads will update the repo and clean excluded paths per `delete_patterns`.
+- Relations: Consumes outputs from training in Step 7.
+- Caution: Hardcoded token constant; prefer env var or CLI.
+ - Typical usage (from how.md): `python hf_uploader.py <project_name>` (no extra flags; uploads from `/workspace/projects/<project_name>`).
+
+**Cross‑Script Relationships**
+- `models_download.py` → `downloader.py`: Uses it in batch mode with HF Hub fallbacks to place models in `/workspace/models`.
+- `project.py` → `process_videos.py`: Prints the videos folder path, ideal to pass directly to processing/captioning.
+- `process_videos.py` → `wan_trainer.py`: Produces per‑video captions (`.txt`) co‑located with videos, consumed by the dataset defined in `dataset.toml`.
+- `create_dataset_toml.py` vs `project.py`: Both generate `dataset.toml` but with different directory conventions; pick one.
+- `musubi_install.py` → `wan_trainer.py`: Trainer runs musubi CLI scripts for caching and training.
+- `wan_trainer.py` → `hf_uploader.py`: Training writes LoRA outputs in `output/`, then uploader publishes them to HF.
+
+**Common Patterns**
+- Path conventions: Heavy reliance on `/workspace` and `/workspace/projects/<project>`, except `wan_trainer.py` which uses `./models` and `./musubi-tuner` relative paths.
+- Token handling: Both `downloader.py` and `hf_uploader.py` include hardcoded HF tokens but also support env/CLI (downloader). Centralize tokens via env or a config file.
+- Idempotency: Most scripts can be safely re‑run; the notable exception is non‑deterministic renaming in `process_videos.py`.
+- External deps: `huggingface_hub`, `accelerate`, `ffmpeg`, `git`, network access, and presence of `musubi-tuner`.
+
+**Rerun/Idempotency Review**
+- Safe to re‑run: models_download.py, project.py, downloader.py, create_dataset_toml.py, musubi_install.py, wan_trainer.py, hf_uploader.py.
+- Needs attention: process_videos.py renames to random names each run. Consider:
+  - Add a `--skip-rename` or detect already‑randomized names (e.g., regex `^[a-z0-9]{12}$`).
+  - Or persist a mapping file to avoid re‑renaming on subsequent runs.
+  - Optionally keep extracted sample frames in a fixed path and rotate/overwrite to avoid clutter.
+
+**Notable Inconsistencies / Risks**
+- Directory layout mismatch:
+  - project.py TOML: `/workspace/projects/<project>/{videos,cache}`
+  - create_dataset_toml.py TOML: `/workspace/<project>/dataset/{videos,cache}`
+  - wan_trainer.py expects `./models` and `./musubi-tuner` relative to CWD, while earlier steps use `/workspace/models` and `/workspace/musubi-tuner`.
+  - Action: Normalize on `/workspace/projects/<project>` and ensure `models` and `musubi-tuner` are addressed via absolute paths or consistent working directory.
+
+
+**Suggested Master Script Flow**
+- Bootstrap
+  - Ensure `/workspace/{models,projects,musubi-tuner}` exist.
+  - Export `HF_TOKEN` in environment (no hardcoded tokens).
+- Steps
+  1) Run `models_download.py` to populate `/workspace/models`.
+  2) Run `project.py <project>`; capture stdout to get videos path.
+  3) Optionally run `downloader.py --batch-file <list>` to fetch source videos/assets into the project’s `videos/`.
+  4) Run `process_videos.py <videos_path> --script ./run_captioning_global.sh` (consider `--skip-rename` if implemented).
+  5) Use the `dataset.toml` created by `project.py` (or generate with `create_dataset_toml.py`, but keep paths consistent; prefer one).
+  6) Run `musubi_install.py` to set up musubi.
+  7) Run `wan_trainer.py <preset> <dataset.toml> --output-dir /workspace/projects/<project>/output --output-name <name>`.
+  8) Run `hf_uploader.py <project>` to publish outputs.
+- Conventions
+  - Run commands from a directory where `wan_trainer.py` can find `models/` and `musubi-tuner/`, or modify it to use `/workspace/models` and `/workspace/musubi-tuner`.
+  - Use unique `--output-name` per training to keep outputs organized and uploads meaningful.
+
+**Quick I/O Reference**
+- models_download.py: input hardcoded URLs → output files in `/workspace/models`.
+- project.py: input project name → output `/workspace/projects/<project>/{videos,cache,output,files}`, dataset.toml, prints videos path.
+- downloader.py: input URLs/token/flags → output file(s) in download dir and/or extracted to output dir; batch supported.
+- process_videos.py: input videos folder → output captions in place, prompt.txt and sample frame in parent; cleans temp images.
+- create_dataset_toml.py: input CLI params → output dataset.toml at given path.
+- musubi_install.py: input none (env/net) → output installed repo/package under `/workspace/musubi-tuner`.
+- wan_trainer.py: input preset+dataset → output LoRA checkpoints under output dir.
+- hf_uploader.py: input project name → output remote HF repo with filtered files.
+
+**Action Items For Orchestration**
+- Unify path conventions: standardize on `/workspace/projects/<project>` and absolute paths in all scripts (or enforce CWD).
+- Remove hardcoded HF tokens; rely on env `HF_TOKEN`/CLI.
+- Improve `process_videos.py` idempotency (skip or detect renames).
+- Decide single source for `dataset.toml` (prefer `project.py` to avoid duplication).
+- Optionally add a dry‑run flag and structured logging across scripts for consistent orchestration.
